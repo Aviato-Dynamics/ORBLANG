@@ -1,0 +1,1257 @@
+THE ORB LANGUAGE
+================
+Complete Reference — Syntax, Semantics, and Usage
+
+
+CONTENTS
+--------
+  1.  Overview
+  2.  Program Structure
+  3.  Types and Variables
+  4.  Expressions and Operators
+  5.  Control Flow
+  6.  Modules
+  7.  Boards and Composition
+  8.  Vector Operations
+  9.  Communication
+  10. Inline Assembly
+  11. The orb42_core_v2 Instruction Set
+  12. Trust Primitives
+  13. Built-in Functions
+  14. Comments
+  15. The Visual Mapping
+  16. Reserved Words
+  17. Grammar Summary
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+
+1. OVERVIEW
+===========
+
+Orb is an interpreted language designed for the Orb42 verifiable
+computing substrate. It combines the inspectability of classic
+BASIC with the low-level control of C and the visual composition
+model of electronic design automation (EDA).
+
+Key properties:
+
+  - The source code is retained at runtime as the canonical AST.
+    There is no compilation step where meaning could be altered.
+
+  - The visual rendering (board schematic, module flowchart,
+    register-level geometric view) is a direct projection of
+    the same AST. Editing in any view updates the others.
+
+  - Modules are the unit of composition, not classes. A module
+    has defined inputs, outputs, and internal state. It maps
+    directly to a box-and-wire visual paradigm.
+
+  - BBC BASIC-style inline assembly provides direct access to
+    the orb42_core_v2 custom CPU with variable bridging between
+    the Orb and assembly levels.
+
+  - HALT and INSPECT are first-class statements, not debugging
+    annotations. The ability to stop and look is fundamental.
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+
+2. PROGRAM STRUCTURE
+====================
+
+An Orb program consists of module definitions, board declarations,
+import statements, and top-level statements. The order of
+definitions does not matter — all modules and boards are collected
+before execution begins.
+
+    // Module definitions
+    MODULE amplifier DATAFLOW
+        ...
+    END MODULE
+
+    MODULE logger MESSAGE
+        ...
+    END MODULE
+
+    // Board declaration (the "circuit board")
+    BOARD main_board
+        ...
+    END BOARD
+
+    // Imports
+    IMPORT "modules/effects"
+
+Execution proceeds in four phases:
+
+    Phase 1: DEFINE   — All MODULE definitions are registered.
+    Phase 2: PLACE    — The BOARD instantiates modules.
+    Phase 3: WIRE     — Connections are established and validated.
+    Phase 4: EXECUTE  — Modules run in dependency order.
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+
+3. TYPES AND VARIABLES
+======================
+
+Orb has four types. The type system is deliberately minimal
+to keep the interpreter auditable.
+
+    INT       Signed integer (32-bit on the reference platform)
+    FLOAT     Floating-point number (64-bit double precision)
+    STRING    Text string (variable length)
+    VEC       Fixed-width vector of floats
+
+Variables are declared with DIM:
+
+    DIM count AS INT = 0
+    DIM gain AS FLOAT = 1.5
+    DIM name AS STRING = "hello"
+    DIM signal AS VEC[8]
+    DIM coefficients AS VEC[4] = <0.25, 0.5, 0.75, 1.0>
+
+The vector width is specified in square brackets. If no width
+is given, it defaults to 4. Vector literals use angle brackets:
+
+    <1.0, 2.0, 3.0, 4.0>
+
+Constants are declared with CONST:
+
+    CONST MAX_SIZE AS INT = 256
+    CONST PI AS FLOAT = 3.14159
+
+Constants cannot be reassigned after declaration.
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+
+4. EXPRESSIONS AND OPERATORS
+=============================
+
+ARITHMETIC OPERATORS
+
+    +       Addition (also string concatenation)
+    -       Subtraction (also unary negation)
+    *       Multiplication
+    /       Division
+    %       Modulo (remainder)
+
+COMPARISON OPERATORS
+
+    ==      Equal
+    !=      Not equal
+    <       Less than
+    >       Greater than
+    <=      Less than or equal
+    >=      Greater than or equal
+
+Comparisons return 1 (true) or 0 (false).
+
+LOGICAL OPERATORS
+
+    AND     Logical AND
+    OR      Logical OR
+    NOT     Logical NOT
+
+BITWISE OPERATORS (inside ASM blocks or via ALU)
+
+    ~       Bitwise NOT (unary, available in expressions)
+
+OPERATOR PRECEDENCE (highest to lowest)
+
+    1. ()           Parentheses
+    2. - ~          Unary negation, bitwise NOT
+    3. * / %        Multiplication, division, modulo
+    4. + -          Addition, subtraction
+    5. == != < > <= >=   Comparison
+    6. NOT          Logical NOT
+    7. AND          Logical AND
+    8. OR           Logical OR
+
+INDEXING AND ACCESS
+
+    array[index]        Array/vector element access
+    module.port         Dot access (module port or field)
+    func(arg1, arg2)    Function call
+
+Examples:
+
+    result = (a + b) * gain
+    flag = (count > 0) AND (count < 100)
+    sample = signal[i] * coefficients[i]
+    value = sqrt(x * x + y * y)
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+
+5. CONTROL FLOW
+===============
+
+IF / ELIF / ELSE / END IF
+
+    IF condition THEN
+        statements
+    ELIF condition THEN
+        statements
+    ELSE
+        statements
+    END IF
+
+The condition is any expression. Zero, empty string, and
+all-zero vectors are falsy. Everything else is truthy.
+ELIF and ELSE blocks are optional. Any number of ELIF
+clauses may appear.
+
+FOR / NEXT
+
+    FOR variable = start TO end
+        statements
+    NEXT variable
+
+    FOR variable = start TO end STEP increment
+        statements
+    NEXT variable
+
+The variable name after NEXT is optional but recommended
+for readability. The STEP clause defaults to 1 if omitted.
+Negative STEP values count downward.
+
+WHILE / WEND
+
+    WHILE condition
+        statements
+    WEND
+
+Repeats while the condition is truthy.
+
+GOTO
+
+    GOTO label_name
+
+Transfers execution to the named label. Labels are defined
+with @ prefix:
+
+    @loop_start:
+    PRINT "iteration"
+    GOTO loop_start
+
+GOSUB / RETURN
+
+    GOSUB subroutine_name
+
+    @subroutine_name:
+        statements
+    RETURN
+
+GOSUB saves the return address on a stack, jumps to the
+label, and RETURN pops back. RETURN may optionally carry
+a value:
+
+    RETURN expression
+
+BLOCKS
+
+    {
+        statements
+    }
+
+Curly braces group statements. Used inside MODULE bodies
+and can be used anywhere a statement is expected.
+
+LABELS
+
+    @name:
+
+Labels are flow anchor points. In the visual view, they
+render as named dots with dashed lines. GOTO and GOSUB
+draw arrows to their target labels.
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+
+6. MODULES
+==========
+
+A module is the fundamental unit of composition. It has a
+name, a communication mode, optional typed ports, and a body.
+
+    MODULE name MODE
+    PORTS
+        port declarations
+    END PORTS
+    SHARED
+        shared state declarations
+    END SHARED
+    {
+        body statements
+    }
+    END MODULE
+
+COMMUNICATION MODES
+
+Three modes are available, selectable per module:
+
+    DATAFLOW    Ports are wired directly. Data flows continuously.
+                Modules execute in dependency (topological) order.
+
+    MESSAGE     Communication via SEND/RECV with queued messages.
+                Event-driven, not continuous.
+
+    SHARED      Multiple modules access common state through
+                explicit LOCK/UNLOCK blocks.
+
+PORT DECLARATIONS
+
+Ports define the module's external interface — its "pins."
+
+    IN  signal AS VEC[8]        Input port
+    OUT result AS FLOAT         Output port
+    INOUT bus AS INT             Bidirectional port
+
+    IN ports appear on the LEFT edge of the visual block.
+    OUT ports appear on the RIGHT edge.
+    INOUT ports appear on BOTH edges.
+
+Inside the module body, port names are accessible as
+ordinary variables. Writing to an OUT port makes the
+value available to connected modules.
+
+SHARED STATE
+
+Modules with SHARED communication mode can declare
+shared variables:
+
+    MODULE counter SHARED
+    SHARED
+        DIM count AS INT = 0
+    END SHARED
+    {
+        LOCK count
+            count = count + 1
+        UNLOCK count
+    }
+    END MODULE
+
+LIFECYCLE LABELS
+
+Modules can define lifecycle entry points using labels:
+
+    @on_init:       Runs once when the module is first placed
+    @on_tick:       Runs each execution cycle
+    @on_halt:       Runs when execution stops
+
+These are conventions, not enforced by the language. The
+visual view renders them as coloured start nodes (green
+for init, blue for tick, red for halt).
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+
+7. BOARDS AND COMPOSITION
+=========================
+
+A BOARD is a canvas that holds placed module instances and
+the connections between them. It corresponds to a PCB or
+circuit schematic.
+
+    BOARD name
+        place statements
+        wire statements
+        route statements
+        share statements
+        set statements
+        probe statements
+        export statements
+    END BOARD
+
+PLACING MODULES
+
+    PLACE module_type AS instance_name
+    PLACE module_type AS instance_name AT x, y
+
+Creates an instance of a module. Each instance has its own
+independent state. The AT clause provides a position hint
+for the visual editor.
+
+    PLACE amplifier AS amp1
+    PLACE amplifier AS amp2 AT 200, 100
+
+WIRING (DATAFLOW CONNECTIONS)
+
+    WIRE source_module.port TO dest_module.port
+
+Creates a solid-line data connection between an output port
+and an input port. Data flows from source to destination.
+Fan-out is allowed (one output to many inputs). Fan-in is
+not (two outputs to one input — use a mixer module).
+
+    WIRE amp1.output TO mixer.input_a
+    WIRE amp2.output TO mixer.input_b
+
+ROUTING (MESSAGE CONNECTIONS)
+
+    ROUTE source_module.channel TO dest_module.channel
+
+Creates a dashed-line message route. Messages sent from the
+source appear in the destination's receive queue.
+
+    ROUTE amp1.overflow TO logger.alert
+
+SHARING STATE
+
+    SHARE state_name BETWEEN module1, module2, module3
+
+Creates a shared state object accessible to all listed
+modules. Visualised as a highlighted box between modules
+with lock icon.
+
+    SHARE gain_state BETWEEN amp1, amp2, mixer
+
+SETTING PORT VALUES
+
+    SET module.port = expression
+
+Binds a constant value to an input port without needing
+another module as a source. Visualised as a small value
+label attached to the port pin.
+
+    SET amp1.gain = 2.5
+    SET amp1.signal = <1.0, 2.0, 3.0, 4.0>
+
+PROBING
+
+    PROBE module.port AS "label"
+
+Attaches a monitoring probe to a wire. Shows live values
+in the visual view, like an oscilloscope on a circuit.
+
+    PROBE amp1.output AS "Amp 1 Output"
+
+EXPORTING
+
+    EXPORT module.port AS external_name
+
+Exposes an internal port to the parent board. This is how
+a BOARD becomes usable as a module inside another BOARD
+(hierarchical composition, like sub-circuits in EDA).
+
+    EXPORT mixer.output AS master_out
+
+HIERARCHICAL BOARDS
+
+Boards can be nested. A BOARD with EXPORT statements can
+be used inside another BOARD via PLACE, just like a module:
+
+    BOARD equaliser
+        PLACE filter AS band_1
+        PLACE filter AS band_2
+        PLACE mixer  AS sum
+
+        EXPORT band_1.signal AS input
+        EXPORT sum.output    AS output
+
+        WIRE band_1.result TO sum.input_a
+        WIRE band_2.result TO sum.input_b
+    END BOARD
+
+    BOARD main_system
+        PLACE equaliser AS eq     // Sub-board used as module
+        PLACE output_stage AS speaker
+
+        WIRE eq.output TO speaker.signal
+    END BOARD
+
+IMPORTS
+
+    IMPORT "path/to/module"
+
+Loads module definitions from another file.
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+
+8. VECTOR OPERATIONS
+====================
+
+Vectors are first-class values with SIMD-style operations.
+Two syntactic levels exist for the same operations.
+
+VERB LEVEL (high-level, used in module flowcharts)
+
+Arithmetic:
+
+    VADD a, b INTO result       Element-wise addition
+    VSUB a, b INTO result       Element-wise subtraction
+    VMUL a, b INTO result       Element-wise multiplication
+    VDIV a, b INTO result       Element-wise division
+    VMADD a, b INTO result      Element-wise multiply-accumulate
+
+Load and store:
+
+    VLOAD target FROM source    Copy vector into target
+    VSTORE source TO target     Copy vector to target
+
+Reduction:
+
+    VSUM source INTO target     Sum all elements
+    VDOT source INTO target     Dot product (self)
+    VMIN source INTO target     Minimum element
+    VMAX source INTO target     Maximum element
+
+The operands a, b, source, target are vector variable names
+or expressions that evaluate to vectors. The INTO target is
+the name of the variable that receives the result.
+
+ELEMENT ACCESS
+
+Individual vector elements are accessed with array syntax:
+
+    signal[0] = 1.0
+    value = coefficients[i]
+
+INDEX EXPRESSIONS
+
+Any integer expression can be used as a vector index:
+
+    FOR i = 0 TO 7
+        output[i] = input[i] * gain
+    NEXT i
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+
+9. COMMUNICATION
+================
+
+DATAFLOW (wired in the BOARD)
+
+Dataflow modules communicate through their ports. The BOARD
+wires output ports to input ports. Data flows automatically
+before each module executes.
+
+    // Inside the board:
+    WIRE producer.output TO consumer.input
+
+    // Inside the consumer module:
+    // The 'input' port variable is already populated
+    // when the module body executes.
+
+MESSAGE PASSING
+
+    SEND expression TO target_module
+    SEND expression TO target_module.channel
+
+    RECV variable FROM source_module
+    RECV variable FROM source_module.channel
+    RECV variable FROM source_module.channel TIMEOUT milliseconds
+
+SEND places a value in the target's message queue.
+RECV pulls a value from the queue. If the queue is empty,
+RECV returns an empty string (or blocks until TIMEOUT).
+
+    SEND "overflow detected" TO logger
+    RECV msg FROM sensor.status TIMEOUT 5000
+
+PORT READING
+
+    READPORT port_name INTO variable
+
+Reads the current value of a port into a variable. Useful
+inside DATAFLOW modules for explicit port access.
+
+SHARED STATE WITH LOCKING
+
+    LOCK variable_name
+        statements
+    UNLOCK variable_name
+
+The LOCK statement is a block construct — the body between
+LOCK and UNLOCK executes with the named shared state locked.
+This prevents other modules from modifying it concurrently.
+
+    LOCK counter
+        counter = counter + 1
+        IF counter >= 100 THEN
+            SEND counter TO logger
+            counter = 0
+        END IF
+    UNLOCK counter
+
+Note: LOCK/UNLOCK is a single block, not separate statements.
+You cannot accidentally forget to unlock — the grammar
+enforces paired usage.
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+
+10. INLINE ASSEMBLY
+===================
+
+Orb supports BBC BASIC-style inline assembly that provides
+direct access to the orb42_core_v2 custom CPU. The assembler
+is part of the language, not a separate tool.
+
+TWO ENTRY FORMS
+
+Block form (named, visible as a shaded region in flowchart):
+
+    ASM block_name
+        instructions
+    END ASM
+
+Inline form (BBC BASIC style, usable anywhere):
+
+    [
+        instructions
+    ]
+
+Both forms are identical in semantics. The block form gives
+the assembly section a name for the visual view.
+
+VARIABLE BRIDGING
+
+Inside assembly, Orb variables are directly accessible.
+The interpreter resolves identifier operands against the
+Orb symbol table:
+
+    DIM gain AS FLOAT = 2.5
+    [
+        MOV D1, gain           // Reads Orb variable → D1
+        ALUI D2, D0, 10        // D2 = 10
+        ALU D1, D1, D2, ADD    // D1 = gain + 10
+        MOV gain, D1           // Writes D1 → Orb variable
+    ]
+    PRINT gain                 // Prints 12.5
+
+This is the key BBC BASIC insight: there are no separate
+worlds. Assembly and the high-level language share state.
+
+EXPRESSION IMMEDIATES
+
+    #(expression)
+
+Evaluates an Orb expression and injects the result as an
+immediate value:
+
+    ALUI D1, D0, #(buffer_size * 4)
+
+The expression inside the parentheses is evaluated by the
+Orb interpreter at assembly time, not at CPU execution time.
+
+ORB STATEMENTS INSIDE ASSEMBLY
+
+Orb control flow works inside assembly blocks:
+
+    [
+        FOR pass = 0 TO 2 STEP 2
+            OPT pass
+            .loop:
+            LOADW D2, [A0, 0]
+            ADDQ A0, 4
+            BNE A0, A2, .loop
+        NEXT pass
+    ]
+
+This is the two-pass assembly model from BBC BASIC.
+Pass 0 (OPT 0): collect labels, no error checking.
+Pass 2 (OPT 2): resolve labels and execute.
+
+LABELS
+
+    .name:          Label definition (note the dot prefix)
+    .name           Label reference (no colon)
+
+Labels are local to the assembly block. They are used as
+branch targets:
+
+    .loop:
+    ALUI D1, D1, #-1
+    BNE D1, D0, .loop
+
+EQU CONSTANTS
+
+    .CONSTANT_NAME EQU expression
+
+Defines a constant visible to both assembly and Orb:
+
+    .SCALE EQU 256
+    .MASK EQU 0xFF
+    ALUI D1, D0, #(.SCALE)     // D1 = 256
+
+OPT DIRECTIVE
+
+    OPT expression
+
+Controls the assembly pass behaviour (from BBC BASIC):
+    OPT 0 — suppress errors, no listing
+    OPT 2 — report errors, no listing
+    OPT 3 — report errors and listing
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+
+11. THE orb42_core_v2 INSTRUCTION SET
+=====================================
+
+The orb42_core_v2 is a custom 32-bit CPU designed for the
+Orb42 substrate. It synthesises properties from three classic
+architectures:
+
+    Motorola 68000  → Split D/A register file
+    MOS 6502        → Data Page register for compact I/O
+    MIPS            → Clean fixed-width instruction encoding
+
+REGISTERS
+
+    D0 - D7     8 data registers (32-bit)
+                D0 is conventionally zeroed at boot:
+                    ALU D0, D0, D0, XOR
+
+    A0 - A7     8 address registers (32-bit)
+                A7 is the stack pointer (set to 0xFFF0 at boot)
+
+    DP          Data Page register (32-bit)
+                Used by LOADDP/STOREDP for compact peripheral access.
+                Set with SYS SETDP:
+                    LUI D7, 0x0005
+                    SYS SETDP D7        // DP = 0x00050000
+
+BASE ISA (15 instruction types)
+
+LOADW Dd, [An, offset]
+    Load word: Dd = memory[An + sign_extend(offset)]
+
+STOREW Dd, [An, offset]
+    Store word: memory[An + sign_extend(offset)] = Dd
+
+LOADDP Dd, #offset
+    Load via data page: Dd = memory[DP + (offset << 2)]
+
+STOREDP Dd, #offset
+    Store via data page: memory[DP + (offset << 2)] = Dd
+
+MOV Dd, Ds
+    Register to register move. Works across D↔A:
+        MOV D1, A0      // Copy address to data register
+        MOV A2, D3      // Copy data to address register
+
+ALU Dd, Ds, Dt, operation
+    Three-register ALU: Dd = Ds <operation> Dt
+    See ALU operations below.
+
+ALUI Dd, Ds, immediate
+    Register-immediate: Dd = Ds + sign_extend(immediate)
+    Default operation is ADD. Used to build values:
+        ALUI D1, D0, 30     // D1 = 0 + 30 = 30
+        ALUI D7, D7, 16     // D7 = D7 + 16
+
+LUI Dd, immediate
+    Load upper immediate: Dd = immediate << 16
+    Used with ALUI to build 32-bit addresses:
+        LUI D7, 0x0005      // D7 = 0x00050000
+        ALUI D7, D7, 0x10   // D7 = 0x00050010
+
+BEQ Ds, Dt, target
+    Branch if Ds == Dt. Target is a label or offset.
+
+BNE Ds, Dt, target
+    Branch if Ds != Dt.
+
+BLT Ds, Dt, target
+    Branch if Ds < Dt (signed comparison).
+
+BGE Ds, Dt, target
+    Branch if Ds >= Dt (signed comparison).
+
+NOTE: Branches compare TWO REGISTERS directly. This is not
+flag-based like the 6502. BEQ D0, D0, target is an
+unconditional branch (D0 always equals itself).
+
+JAL Dd, [An, offset]
+    Jump and link: Dd = PC + 4, then PC = An + offset.
+    Used for subroutine calls.
+
+LEA Dd, [An, offset]
+    Load effective address: Dd = An + sign_extend(offset).
+    Computes an address without accessing memory.
+
+ADDQ An, immediate
+    Quick add to address register: An = An + sign_extend(imm4).
+    The immediate is 4 bits (range -8 to +7). Used for
+    pointer increment in loops:
+        ADDQ A0, 4       // A0 += 4 (advance one word)
+
+NOP
+    No operation.
+
+HLT
+    Halt execution. Equivalent to SYS HALT.
+
+ALU OPERATIONS (24 sub-operations)
+
+These are the operation codes used as the 4th operand to ALU:
+
+    ADD         Dd = Ds + Dt
+    SUB         Dd = Ds - Dt
+    AND         Dd = Ds & Dt          (bitwise AND)
+    OR          Dd = Ds | Dt          (bitwise OR)
+    XOR         Dd = Ds ^ Dt          (bitwise XOR)
+    SHL         Dd = Ds << Dt[4:0]    (shift left)
+    SHR         Dd = Ds >> Dt[4:0]    (logical shift right)
+    ASR         Dd = Ds >>> Dt[4:0]   (arithmetic shift right)
+    CMP         Dd = Ds - Dt          (set flags, discard result)
+    MUL         Dd = Ds * Dt          (low 32 bits)
+    MULH        Dd = (Ds * Dt) >> 32  (high 32 bits)
+    MIN         Dd = min(Ds, Dt)
+    MAX         Dd = max(Ds, Dt)
+    CLZ         Dd = count_leading_zeros(Ds)
+    ABS         Dd = |Ds|
+    SEXT8       Dd = sign_extend_byte(Ds)
+    SEXT16      Dd = sign_extend_halfword(Ds)
+    BREV        Dd = bit_reverse(Ds)
+    BSWAP       Dd = byte_swap(Ds)
+    POPCNT      Dd = population_count(Ds)
+    SATADD      Dd = saturating_add(Ds, Dt)
+    SATSUB      Dd = saturating_sub(Ds, Dt)
+    ROR         Dd = rotate_right(Ds, Dt[4:0])
+
+Examples:
+
+    ALU D0, D0, D0, XOR     // D0 = 0 (classic zero idiom)
+    ALU D3, D1, D2, MUL     // D3 = D1 * D2
+    ALU D4, D4, D4, POPCNT  // D4 = number of set bits in D4
+
+Shorthand: ALU operations can be written without the ALU prefix:
+
+    ADD D0, D1, D2           // Same as ALU D0, D1, D2, ADD
+    SUB D3, D3, D4           // Same as ALU D3, D3, D4, SUB
+
+COPROCESSOR INSTRUCTIONS (16 sub-operations)
+
+All coprocessor instructions use the 0xF opcode prefix.
+They automate multi-step bus transactions to peripherals.
+
+SYS sub-command [register]
+    System control:
+        SYS NOP              No operation
+        SYS HALT             Halt CPU
+        SYS SETDP Ds         DP = Ds (set data page)
+
+SINCOS
+    CORDIC sine/cosine. D0 = angle input.
+    After execution: D0 = cos(angle), D1 = sin(angle).
+        ALUI D0, D0, 1000   // angle
+        SINCOS               // D0=cos, D1=sin
+
+ATAN2
+    CORDIC arctangent. D0 = x, D1 = y input.
+    After execution: D0 = magnitude, D2 = angle.
+        ATAN2                // D0=mag, D2=atan2(y,x)
+
+PSEL Ds
+    Select phaser core (0-6) for subsequent PMAC/PCLR/PLUT.
+        ALUI D0, D0, 3
+        PSEL D0              // Select phaser core 3
+
+PMAC Dd, address
+    Fire phaser MAC (multiply-accumulate) with value in Dd.
+    Result returned in D0.
+        PMAC D1, 0x10        // MAC with D1, read accumulator
+
+PCLR
+    Clear phaser MAC accumulator to zero.
+
+PLUT Ds
+    Write value in Ds to phaser LUT (auto-incrementing address).
+
+PDRIFT Dd
+    Read composite phaser drift XOR into Dd. This is the
+    live hardware trust signal — the verification primitive.
+        PDRIFT D6            // D6 = trust signature
+
+PWAVE Dd
+    Read phaser waveform output sample into Dd.
+
+CDIV Dd, Ds
+    Integer division via coprocessor divider:
+    D0 = Dd / Ds (quotient), D1 = Dd % Ds (remainder).
+        CDIV D3, D4          // D0=D3/D4, D1=D3%D4
+
+RSQRT Dd
+    Reciprocal square root via Newton-Raphson:
+    D0 = 1/sqrt(Dd).
+        RSQRT D2             // D0 = 1/sqrt(D2)
+
+VLOADL Ds, lane
+    Load value from Ds into vector unit A bank at given lane.
+
+VLOADB Ds, lane
+    Load value from Ds into vector unit B bank at given lane.
+
+VOP operation
+    Execute vector unit operation (0=add, 1=sub, 2=mul, etc.)
+
+VREAD Dd, lane
+    Read vector result lane into Dd.
+
+VDOTRD Dd
+    Read vector dot product accumulator into Dd.
+
+ADDRESSING MODES
+
+    Dd                  Register direct (data register)
+    An                  Register direct (address register)
+    [An, offset]        Indexed (An + signed 16-bit offset)
+    [An]                Indirect (same as [An, 0])
+    #value              Immediate (prefixed with #)
+    #(expression)       Expression immediate
+    value               Bare immediate (without #, in ALUI)
+    .label              Assembly label reference
+    identifier          Variable bridge (Orb variable name)
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+
+12. TRUST PRIMITIVES
+====================
+
+HALT
+
+    HALT
+    HALT "message"
+
+Freezes execution. The geometric view remains live — all
+state is inspectable. The optional message is displayed.
+HALT is not an error condition. It is a deliberate stop
+point for verification.
+
+INSPECT
+
+    INSPECT variable_name
+
+Dumps the current value, type, and source location of a
+variable to the geometric viewer. In the visual view,
+INSPECT renders as a hexagonal node with a magnifier icon.
+
+    INSPECT temp
+    // Output: [INSPECT temp] = <2, 4, 6, 8>
+
+PROBE (board level)
+
+    PROBE module.port AS "label"
+
+Attaches to a wire between modules. Shows live values
+during execution. Like an oscilloscope probe on a circuit.
+Unlike INSPECT (which is inside module code), PROBE
+operates at the board level on inter-module connections.
+
+PDRIFT (assembly level)
+
+    PDRIFT Dd
+
+Reads the composite phaser drift XOR — the live hardware
+trust signal from the FM operator constellation. This is
+the lowest-level verification primitive. If the silicon
+has been tampered with, the drift value changes.
+
+The trust verification chain is:
+    Physics → FM operator → drift monitor → PDRIFT → software
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+
+13. BUILT-IN FUNCTIONS
+======================
+
+    abs(x)          Absolute value
+    sqrt(x)         Square root
+    sin(x)          Sine (radians)
+    cos(x)          Cosine (radians)
+    floor(x)        Floor (round down)
+    ceil(x)         Ceiling (round up)
+    min(a, b)       Minimum of two values
+    max(a, b)       Maximum of two values
+    int(x)          Convert to integer
+    float(x)        Convert to float
+    str(x)          Convert to string
+    len(x)          Length (string length or vector width)
+
+Examples:
+
+    magnitude = sqrt(x * x + y * y)
+    clamped = max(0.0, min(1.0, value))
+    index = int(floor(position))
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+
+14. COMMENTS
+============
+
+Two comment styles are supported:
+
+    REM This is a BASIC-style comment
+    // This is a C-style comment
+
+Comments extend to the end of the line. There are no
+multi-line comments.
+
+Comments are preserved in the AST and rendered as
+annotation nodes in the geometric view. They are not
+discarded during parsing — this is part of the trust
+philosophy. The source is always complete and present.
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+
+15. THE VISUAL MAPPING
+======================
+
+Every syntactic construct in Orb has a defined visual
+representation. The geometric view is not an afterthought —
+it is a first-class projection of the AST.
+
+LAYER 0: BOARD VIEW (Circuit Schematic)
+
+    Module instances     → Blocks with labelled pins
+    IN ports             → Left edge pins (coloured by type)
+    OUT ports            → Right edge pins (coloured by type)
+    WIRE                 → Solid coloured lines with animated dots
+    ROUTE                → Dashed lines with envelope animations
+    SHARE                → Highlighted box with lock icon
+    SET values           → Small value labels on input pins
+    PROBE                → Circle with crosshair on wire
+    EXPORT               → Arrow from port to board edge
+
+    Type colours:
+        VEC    = blue
+        INT    = green
+        FLOAT  = orange
+        STRING = white
+
+    Communication mode colours:
+        DATAFLOW = blue (solid wire)
+        MESSAGE  = orange (dashed wire)
+        SHARED   = purple (dashed box)
+
+LAYER 1: MODULE VIEW (Flowchart)
+
+    Statement type            Visual element
+    ──────────────────        ────────────────────────
+    Assignment, DIM           Rectangle (box)
+    IF / ELIF                 Diamond (decision)
+    FOR / WHILE               Rounded box with loop arrow
+    GOTO / GOSUB              Directed arrow (jump)
+    @label                    Anchor dot with dashed line
+    SEND / RECV               Rectangle with envelope icon
+    LOCK / UNLOCK             Highlighted box with lock
+    VADD..VMADD               Blue parallel-lane box
+    ASM block                 Indigo shaded region
+    [ inline asm ]            Indigo inline strip
+    HALT                      Red octagon (stop sign)
+    INSPECT                   Purple hexagon (magnifier)
+    PRINT                     Grey rectangle
+
+LAYER 2: REGISTER VIEW (Geometric Assembly)
+
+    Instruction flow as spatial topology
+    Pipeline stages as parallel lanes
+    Branches as path forks
+    Register state as colour-coded cells
+    Vector operations as SIMD lane diagrams
+
+NAVIGATION
+
+    Double-click a module block → drill into Layer 1
+    Double-click an ASM block → drill into Layer 2
+    Breadcrumb trail: Board > Module > ASM Block
+    Click breadcrumb to navigate back up
+
+SYNC RULE
+
+    All three layers are projections of the SAME AST.
+    Editing in any view updates the others immediately.
+    The AST is the single source of truth.
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+
+16. RESERVED WORDS
+==================
+
+Structure:     MODULE  END  PORTS  BOARD  IMPORT
+Comm modes:    DATAFLOW  MESSAGE  SHARED
+Ports:         IN  OUT  INOUT
+Declarations:  DIM  CONST  AS
+Types:         INT  FLOAT  STRING  VEC
+Control flow:  IF  THEN  ELIF  ELSE  FOR  TO  STEP  NEXT
+               WHILE  WEND  GOTO  GOSUB  RETURN
+I/O:           PRINT  INPUT
+Trust:         HALT  INSPECT
+Vectors:       VADD  VSUB  VMUL  VDIV  VMADD
+               VLOAD  VSTORE  VSUM  VDOT  VMIN  VMAX
+               INTO  FROM
+Communication: SEND  RECV  READPORT  LOCK  UNLOCK  TIMEOUT
+Board:         PLACE  WIRE  ROUTE  SHARE  BETWEEN
+               SET  PROBE  EXPORT  AT  MAIN
+Assembly:      ASM  OPT  EQU
+Base ISA:      LOADW  STOREW  LOADDP  STOREDP  MOV  ALU  ALUI
+               LUI  BEQ  BNE  BLT  BGE  JAL  LEA  ADDQ  NOP  HLT
+ALU ops:       ADD  SUB  AND  OR  XOR  SHL  SHR  ASR  CMP
+               MUL  MULH  MIN  MAX  CLZ  ABS
+               SEXT8  SEXT16  BREV  BSWAP  POPCNT
+               SATADD  SATSUB  ROR
+Coprocessor:   SYS  SETDP  SINCOS  ATAN2  PSEL  PMAC  PCLR
+               PLUT  PDRIFT  PWAVE  CDIV  RSQRT
+               VLOADL  VLOADB  VOP  VREAD  VDOTRD
+Logical:       AND  OR  NOT
+Other:         PUSH  POP
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+
+17. GRAMMAR SUMMARY (EBNF)
+===========================
+
+program       = { module_decl | board_decl | import_stmt
+                | statement } ;
+
+module_decl   = "MODULE" id comm_mode
+                [ port_block ] [ shared_block ]
+                block
+                "END MODULE" ;
+
+comm_mode     = "DATAFLOW" | "MESSAGE" | "SHARED" ;
+
+port_block    = "PORTS" { port_decl } "END PORTS" ;
+port_decl     = ("IN"|"OUT"|"INOUT") id "AS" type ;
+
+shared_block  = "SHARED" { var_decl } "END SHARED" ;
+
+board_decl    = "BOARD" id { board_stmt } "END BOARD" ;
+board_stmt    = place | wire | route | share
+              | set | probe | export ;
+
+place         = "PLACE" id "AS" id ["AT" expr "," expr] ;
+wire          = "WIRE" qname "TO" qname ;
+route         = "ROUTE" qname "TO" qname ;
+share         = "SHARE" id "BETWEEN" id {"," id} ;
+set           = "SET" qname "=" expr ;
+probe         = "PROBE" qname ["AS" string] ;
+export        = "EXPORT" qname "AS" id ;
+qname         = id "." id ;
+
+block         = "{" {statement} "}" ;
+
+statement     = var_decl | const_decl | assignment
+              | if_stmt | for_stmt | while_stmt
+              | goto | gosub | return | label
+              | print | input | halt | inspect
+              | vec_op | comm_stmt | asm ;
+
+var_decl      = "DIM" id "AS" type ["=" expr] ;
+const_decl    = "CONST" id "AS" type "=" expr ;
+type          = "INT" | "FLOAT" | "STRING"
+              | "VEC" ["[" integer "]"] ;
+
+assignment    = id "=" expr
+              | id "[" expr "]" "=" expr ;
+
+if_stmt       = "IF" expr "THEN" {stmt}
+                {"ELIF" expr "THEN" {stmt}}
+                ["ELSE" {stmt}]
+                "END IF" ;
+
+for_stmt      = "FOR" id "=" expr "TO" expr
+                ["STEP" expr] {stmt} "NEXT" [id] ;
+
+while_stmt    = "WHILE" expr {stmt} "WEND" ;
+
+goto          = "GOTO" id ;
+gosub         = "GOSUB" id ;
+return        = "RETURN" [expr] ;
+label         = "@" id ":" ;
+
+print         = "PRINT" expr {"," expr} ;
+input         = "INPUT" [string ","] id ;
+halt          = "HALT" [string] ;
+inspect       = "INSPECT" id ;
+
+vec_op        = vec_arith | vec_load | vec_store | vec_reduce ;
+vec_arith     = ("VADD"|"VSUB"|"VMUL"|"VDIV"|"VMADD")
+                expr "," expr "INTO" id ;
+vec_load      = "VLOAD" id "FROM" expr ;
+vec_store     = "VSTORE" id "TO" expr ;
+vec_reduce    = ("VSUM"|"VDOT"|"VMIN"|"VMAX") expr "INTO" id ;
+
+comm_stmt     = send | recv | readport | lock ;
+send          = "SEND" expr "TO" id ["." id] ;
+recv          = "RECV" id "FROM" id ["." id]
+                ["TIMEOUT" expr] ;
+readport      = "READPORT" id "INTO" id ;
+lock          = "LOCK" id {stmt} "UNLOCK" id ;
+
+asm           = asm_block | asm_inline ;
+asm_block     = "ASM" [id] {asm_line} "END ASM" ;
+asm_inline    = "[" {asm_line} "]" ;
+asm_line      = asm_instr | asm_label | asm_opt
+              | asm_equate | statement ;
+
+expr          = or_expr ;
+or_expr       = and_expr {"OR" and_expr} ;
+and_expr      = not_expr {"AND" not_expr} ;
+not_expr      = ["NOT"] cmp_expr ;
+cmp_expr      = add_expr {cmp_op add_expr} ;
+add_expr      = mul_expr {("+"|"-") mul_expr} ;
+mul_expr      = unary_expr {("*"|"/"|"%") unary_expr} ;
+unary_expr    = ["-"|"~"] postfix_expr ;
+postfix_expr  = primary {"[" expr "]" | "." id
+                | "(" [expr {"," expr}] ")"} ;
+primary       = integer | float | hex | string
+              | id | "(" expr ")"
+              | "<" add_expr {"," add_expr} ">" ;
+
+register      = ("D"|"A") digit ;
+asm_label     = "." id ":" ;
+asm_label_ref = "." id ;
+asm_equate    = "." id "EQU" expr ;
+asm_opt       = "OPT" expr ;
+
+comment       = "REM" {char} newline
+              | "//" {char} newline ;
+
+import_stmt   = "IMPORT" string ;
+
+id            = letter {letter | digit | "_"} ;
+integer       = digit {digit} ;
+float         = digit {digit} "." digit {digit} ;
+hex           = "0x" hex_digit {hex_digit} ;
+string        = '"' {char} '"' ;
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+
+END OF DOCUMENT
+
+Orb Language Reference
+Version 0.1
+Aviato Dynamics
