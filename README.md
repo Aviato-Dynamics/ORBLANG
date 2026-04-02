@@ -4,7 +4,7 @@
 
 Orb is an interpreted language where modules are components, wires carry data, and the program is a living circuit diagram. Write code on the left, watch data flow through the schematic on the right. Double-click a module to drill into its flowchart. Inline assembly shares variables with the high-level code — no separate worlds.
 
-**[→ Try the live demo](https://aviato-dynamics.github.io/ORBLANG/)**
+**[→ Try the live demo](https://aviato-dynamics.github.io/orb-demo/)**
 
 ---
 
